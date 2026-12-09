@@ -9,7 +9,7 @@
 		<!-- BlockFix.NC -->
 		<ComponentEntry AppName="BlockFix.NC" ModuleName="/BlockFix.NC/BlockFix.NC.dll" ModuleType="MGD"/>
 		<!-- ChangeDBmod.MC-->
-		<ComponentEntry AppName="ChangeDBmod.MC" ModuleName="ChangeDBmod.MC/ChangeDBmod.MC.dll" ModuleType="MGD"/>
+		<ComponentEntry AppName="ChangeDBmod.NC" ModuleName="ChangeDBmod.NC/ChangeDBmod.NC.dll" ModuleType="MGD"/>
 		<!-- docProps.NC -->
 		<ComponentEntry AppName="docProps.NC" ModuleName="docProps.NC/docProps.NC.dll" ModuleType="MGD"/>
 		<!-- drzTools.NC -->
