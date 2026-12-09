@@ -16,7 +16,7 @@
             "projects": [
                 "ChangeDbMc/ChangeDBmod",
                 {
-                    "path": "ChangeDBmod/docs",
+                    "path": "ChangeDbMc/docs",
                     "notUnique": true
                 }
             ]
