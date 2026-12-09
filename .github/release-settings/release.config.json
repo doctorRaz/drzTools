@@ -14,7 +14,7 @@
         {
             "repository": "doctorRaz/ChangeDBmod",
             "projects": [
-                "ChangeDBmod/ChangeDBmod.MC",
+                "ChangeDBmod/ChangeDBmod.NC",
                 {
                     "path": "ChangeDBmod/docs",
                     "notUnique": true
