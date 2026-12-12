@@ -2,6 +2,8 @@
 <ApplicationPackage xmlns="hostApplicationPackage/v01" Name="drzTools">
 	<!-- Возможно есть смысл не прописывать здесь все модули, а грузить лиспом -->
 	<Components>
+		<!-- drzTools.NC -->
+		<ComponentEntry AppName="drzTools.NC" ModuleName="drzTools.NC/drzTools.NC.dll" ModuleType="MGD"/>
 		<!-- BGTOOLS.LSP -->
 		<ComponentEntry AppName="BGTOOLS.LSP" ModuleName="BGTOOLS.LSP/bgtools 3.11b2_Nc_22.lsp" ModuleType="LISP"/>
 		<!-- BlockFix.LSP лиспы от сообщества-->
@@ -12,8 +14,6 @@
 		<ComponentEntry AppName="ChangeDBmod" ModuleName="ChangeDBmod/ChangeDBmod.NC.dll" ModuleType="MGD"/>
 		<!-- docProps.NC -->
 		<ComponentEntry AppName="docProps.NC" ModuleName="docProps.NC/docProps.NC.Loader.dll" ModuleType="MGD"/>
-		<!-- drzTools.NC -->
-		<ComponentEntry AppName="drzTools.NC" ModuleName="drzTools.NC/drzTools.NC.dll" ModuleType="MGD"/>
 		<!-- Group.LSP утилиты, работа с группами -->
 		<ComponentEntry AppName="Group.LSP" ModuleName="Group.LSP/AutoRun_Group.lsp" ModuleType="LISP"/>
 		<!-- LFIO.NC фильтры слоев -->
