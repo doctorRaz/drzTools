@@ -1,4 +1,5 @@
-﻿using dRz.Abstractions.Infrastructure;
+﻿using dRz.Abstractions;
+using dRz.Abstractions.Infrastructure;
 using dRz.Abstractions.Logger;
 using dRz.Abstractions.Services;
 using dRz.Abstractions.Services.Message;
@@ -8,12 +9,8 @@ using dRz.Common.NC.Infrastructure;
 using dRz.Common.NC.Services.Updater;
 using dRz.Updater.Services;
 using System;
-
-#if !TEST
-
-using dRz.Common.NC.Commands;
-
-#endif
+using System.Threading;
+using System.Threading.Tasks;
 
 #if NC
 
@@ -21,16 +18,6 @@ using App = HostMgd.ApplicationServices;
 using HostMgd.EditorInput;
 using Rtm = Teigha.Runtime;
 using dRz.Common.NC.Commands.Common;
-
-#elif AC
-
-using Autodesk.AutoCAD.DatabaseServices;
-using App = Autodesk.AutoCAD.ApplicationServices;
-using Cad = Autodesk.AutoCAD.ApplicationServices.Application;
-using Db = Autodesk.AutoCAD.DatabaseServices;
-using Gem = Autodesk.AutoCAD.Geometry;
-using Ed = Autodesk.AutoCAD.EditorInput;
-using Rtm = Autodesk.AutoCAD.Runtime;
 
 #endif
 
@@ -41,7 +28,7 @@ namespace dRz.NC
     /// </summary>
     public class EntryPoint
 #if !TEST
-        : Rtm.IExtensionApplication
+      : Rtm.IExtensionApplication
 #endif
     {
         private static bool _isAddOnCompositionRoot;//контейнер наполнен
@@ -54,6 +41,8 @@ namespace dRz.NC
 
         private IMessageService _message = null!;// Сервис пользовательских сообщений.
 
+        private IMcNotificatorMessageService _mcNotificatorMessage = null!;
+
         private IWindowMessageService _windowMessage = null!;// Сервис оконных сообщений.
 
         private IMessagePromptService _messagePrompt = null!;// Сервис пользовательских сообщений с запросом.
@@ -63,6 +52,12 @@ namespace dRz.NC
         private ICadInfo _cadInfo = null!;// Сведения о CAD-хосте.
 
         private ISysInfo _sysInfo = null!;// Сведения о системе.
+
+        private readonly object _updateGate = new object();
+        private UpdateAsync? _updateAsync;
+        private CancellationTokenSource? _updateCancellation;
+        private Task? _updateTask;
+        private bool _isTerminating;
 
         /// <summary>
         /// Инициализирует аддон: регистрирует сервисы и настройки, запускает проверку обновлений
@@ -78,6 +73,10 @@ namespace dRz.NC
             {
                 // Инициализация сервисов аддона и получение необходимых сервисов из контейнера.
                 InitializeServices();
+                UpdateAsync.SetManualCheckHandler(StartManualUpdate);
+
+                // Показываем результат установки, выполненной при предыдущем завершении nanoCAD.
+                UpdateResultMarker.ReportAndDelete(_addOnInfo.PackageDirectory, _message, _mcNotificatorMessage, _logger);
 
                 // Проверяем, что аддон загружен в родной каталог, и предупреждаем пользователя о возможных ошибках.
 
@@ -97,37 +96,10 @@ namespace dRz.NC
                 // Записываем сведения о сборке аддона и CAD-хосте в журнал и выводим приветственное сообщение.
                 ReportInitialization();
             }
-            catch (Exception ex) // Ошибка общей инициализации: сообщаем пользователю и записываем её в журнал, если сервисы доступны.
-                                 // Если ошибка поднялась сюда, то вероятно, что аддон неработоспособен
+            catch (Exception ex)// Ошибка общей инициализации: сообщаем пользователю и записываем её в журнал, если сервисы доступны.
+                                // Если ошибка поднялась сюда, то вероятно, что аддон неработоспособен
             {
                 HandleError(ex, "Приложение не загружено!!!", isFatal: true, notifyUser: true);
-            }
-        }
-
-        /// <summary>
-        /// Запускает обновление и очистку служебных файлов в фоновом асинхронном процессе.
-        /// </summary>
-        /// <remarks>
-        /// Задача намеренно не ожидается, чтобы не блокировать синхронную инициализацию CAD-хоста.
-        /// Исключения, возникшие до передачи управления асинхронному методу, обрабатываются здесь;
-        /// ошибки внутри задачи должны обрабатываться самим <see cref="UpdateAsync"/>.
-        /// </remarks>
-        private void StartUpdate()
-        {
-            try
-            {
-                // Создаём экземпляр класса UpdateAsync для выполнения обновления и очистки служебных файлов.
-                UpdateAsync updateAsync = new UpdateAsync(_loggerFactory, _message, _messagePrompt);
-
-                // Запускаем асинхронное обновление и очистку служебных файлов в фоновом процессе.
-                _ = updateAsync.UpdateAsyncRun(UpdateLaunchMode.Automatic,
-                                                _settings,
-                                                _addOnInfo);
-            }
-            catch (Exception ex)
-            {
-                // Ошибка запуска фоновой операции не должна прерывать инициализацию CAD-хоста.
-                HandleError(ex, "Не удалось запустить фоновое обновление.", isFatal: false, notifyUser: false);
             }
         }
 
@@ -168,6 +140,7 @@ namespace dRz.NC
 
                 // Получаем сервис сообщений с запросом из контейнера сервисов.
                 _messagePrompt = AddOnContext.MsgP;
+                _mcNotificatorMessage = AddOnContext.MsgN;
 
                 // Получаем настройки аддона из контейнера сервисов.
                 _settings = AddOnContext.AddonSettings;
@@ -190,15 +163,104 @@ namespace dRz.NC
         }
 
         /// <summary>
+        /// Запускает обновление и очистку служебных файлов в фоновом асинхронном процессе.
+        /// </summary>
+        /// <remarks>
+        /// Задача намеренно не ожидается, чтобы не блокировать синхронную инициализацию CAD-хоста.
+        /// Исключения, возникшие до передачи управления асинхронному методу, обрабатываются здесь;
+        /// ошибки внутри задачи должны обрабатываться самим <see cref="UpdateAsync"/>.
+        /// </remarks>
+        private void StartUpdate()
+        {
+            StartUpdate(UpdateLaunchMode.Automatic);
+        }
+
+        /// <summary>
+        /// Запускает подготовку обновления в указанном режиме, не устанавливая пакет.
+        /// Использует единый координатор, общий для автоматической и ручной проверки.
+        /// </summary>
+        private void StartUpdate(UpdateLaunchMode launchMode)
+        {
+            try
+            {
+                lock (_updateGate)
+                {
+                    _isTerminating = false;
+                    _updateCancellation?.Dispose();
+                    _updateCancellation = new CancellationTokenSource();
+                    _updateAsync ??= new UpdateAsync(_loggerFactory,
+                                                     _message,
+                                                     _messagePrompt,
+                                                     _mcNotificatorMessage);
+
+                    _updateTask = _updateAsync.PrepareUpdateAsyncRun(launchMode,
+                        _settings,
+                        _addOnInfo,
+                        _updateCancellation.Token);
+
+                    // Если nanoCAD завершится раньше подготовки, поздно завершившаяся задача
+                    // только удалит временные файлы и не сможет начать установку.
+                    _ = _updateTask.ContinueWith(
+                        _ =>
+                        {
+                            lock (_updateGate)
+                            {
+                                if (_isTerminating)
+                                {
+                                    _updateAsync?.DiscardPrepared();
+                                }
+                            }
+                        },
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+            }
+            catch (Exception ex)
+            {
+                HandleError(ex, "Не удалось запустить фоновую подготовку обновления.", isFatal: false, notifyUser: false);
+            }
+        }
+
+        private void StartManualUpdate()
+        {
+            lock (_updateGate)
+            {
+                if (_isTerminating)
+                {
+                    return;
+                }
+
+                if (_updateAsync?.PreparedUpdate is not null)
+                {
+                    _message.InfoMessage(
+                        "Обновление уже подготовлено и будет установлено при закрытии nanoCAD.",
+                        title: "Updater");
+                    return;
+                }
+
+                if (_updateTask is { IsCompleted: false })
+                {
+                    _message.InfoMessage(
+                        "Проверка обновлений уже выполняется. Повторный запуск не требуется.",
+                        title: "Updater");
+                    return;
+                }
+
+                StartUpdate(UpdateLaunchMode.Manual);
+            }
+        }
+
+        /// <summary>
         /// Записывает сведения об аддоне и CAD-хосте в журнал и выводит приветственное сообщение.
         /// </summary>
         private void ReportInitialization()
         {
             try
             {
-                _logger.Trace(_addOnInfo.ToLongString());
-                _logger.Trace(_cadInfo.ToLongString());
-                _logger.Trace(_sysInfo.ToLongString());
+                _logger.Info(_addOnInfo.ToLongString());
+                _logger.Info(_cadInfo.ToLongString());
+                _logger.Info(_sysInfo.ToLongString());
 
                 _message.InfoMessage($"Hello {_addOnInfo.ToShortString()} for {_cadInfo}");
 
@@ -311,16 +373,78 @@ namespace dRz.NC
 #endif
         }
 
-        /// <summary>
-        ///  Выполняет завершающие действия при выгрузке аддона из CAD-хоста.
-        /// </summary>
+        /// <summary>Terminates this instance.</summary>
         public void Terminate()
         {
-            _logger?.Trace($"{nameof(EntryPoint)}: Terminate");
+            lock (_updateGate)
+            {
+                _isTerminating = true;
+                UpdateAsync.SetManualCheckHandler(null);
 
-            // Сохранение настроек здесь не выполняется: состояние настроек управляется отдельным сервисом.
-            //dsf.SaveDataSet();
-            //dsf.SetGeneralSetting.WriteValue("TEST", "terminate", "true");
+                try
+                {
+                    if (_updateTask is null || _updateAsync is null)
+                    {
+                        return;
+                    }
+
+                    if (_updateTask.IsCompleted)
+                    {
+                        // Подготовка уже закончилась: установка выполняется синхронно,
+                        // пока nanoCAD выгружает загруженные сборки.
+                        if (_updateAsync.PreparedUpdate is not null)
+                        {
+                            UpdateResult result = _updateAsync.InstallPrepared();
+                            PreparedUpdate? installed = _updateAsync.LastInstalledUpdate;
+
+                            if (installed is not null)
+                            {
+                                string message = result == UpdateResult.Installed
+                                    ? installed.ResultMessage ?? "Обновление успешно установлено. Перезапусти nanoCAD."
+                                    : installed.ErrorMessage ?? "Не удалось установить обновление. Подробности — в журнале PlotSPDS.";
+
+                                UpdateResultMarker.Write(
+                                    _addOnInfo.AssemblyDirectory,
+                                    result,
+                                    installed.Request.CurrentVersion.ToString(),
+                                    installed.Update.Version.ToVersion().ToString(),
+                                    message,
+                                    _logger!);
+                            }
+                        }
+
+                        return;
+                    }
+
+                    // Не ждём сеть или распаковку. Позднее завершение подготовки будет отменено
+                    // либо очищено continuation выше.
+                    try
+                    {
+                        _updateCancellation?.Cancel();
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.Error(ex, "Не удалось отменить подготовку обновления при завершении nanoCAD.");
+                    }
+                }
+                finally
+                {
+                    // Удаляем временные каталоги завершившихся сессий независимо от того,
+                    // была ли установка, подготовка ещё выполнялась или обновление отсутствовало.
+                    // Собственная активная/подготовленная сессия защищена session.lock и будет
+                    // очищена после отмены либо установки; другие активные экземпляры не затрагиваются.
+                    try
+                    {
+                        _logger?.Trace($"{nameof(EntryPoint)}: Terminate");
+
+                        _updateAsync?.CleanupStaleTemporaryDirectories();
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.Error(ex, "Не удалось очистить временные каталоги Updater при завершении nanoCAD.");
+                    }
+                }
+            }
         }
     }
 }
