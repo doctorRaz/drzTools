@@ -7,7 +7,7 @@
 
 ## [WikiDoc drzTools](https://github.com/doctorRaz/drzTools/wiki/Home)
 
-## [История изменений](CHANGELOG.md)
+## [История изменений](https://github.com/doctorRaz/drzTools/releases)
 
 ## [Загрузить последнюю версию](https://github.com/doctorRaz/drzTools/releases/latest)
 
