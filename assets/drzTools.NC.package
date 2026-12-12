@@ -11,7 +11,7 @@
 		<!-- ChangeDBmod.MC-->
 		<ComponentEntry AppName="ChangeDBmod" ModuleName="ChangeDBmod/ChangeDBmod.NC.dll" ModuleType="MGD"/>
 		<!-- docProps.NC -->
-		<ComponentEntry AppName="docProps.NC" ModuleName="docProps.NC/docProps.NC.dll" ModuleType="MGD"/>
+		<ComponentEntry AppName="docProps.NC" ModuleName="docProps.NC/docProps.NC.Loader.dll" ModuleType="MGD"/>
 		<!-- drzTools.NC -->
 		<ComponentEntry AppName="drzTools.NC" ModuleName="drzTools.NC/drzTools.NC.dll" ModuleType="MGD"/>
 		<!-- Group.LSP утилиты, работа с группами -->
